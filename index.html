@@ -19032,8 +19032,7 @@ Output:
         if (cv) cv.style.maxHeight = on ? '620px' : '420px';
         const ed = $('gc-split-editor');
         if (ed) {
-          ed.classList.toggle('lg:w-[480px]', on);
-          ed.classList.toggle('lg:w-[400px]', !on);
+          ed.style.width = (on && window.innerWidth >= 1024) ? '460px' : '';
         }
       }
 
