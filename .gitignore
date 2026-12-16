@@ -1,0 +1,19 @@
+# Backup HTML & companion backups
+*.backup.html
+*.backup*.html
+*.backup
+index.pre-audit-backup.html
+
+# Temporary audit / verification scripts
+audit_scan.js
+audit_*.js
+verify_*.js
+
+# Environment & secrets
+.env
+.env.*
+
+# Dependencies & OS files
+node_modules/
+.DS_Store
+Thumbs.db
