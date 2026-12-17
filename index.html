@@ -31,7 +31,7 @@
   <meta name="twitter:image" content="https://yourdomain.com/og-image.png" />
   <meta name="twitter:image:alt" content="Handwritten A4 page made from typed text in the browser" />
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' data: blob: https://*.supabase.co https://api.gumroad.com; object-src 'none'; base-uri 'self';" />
+    content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://checkout.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.razorpay.com; font-src 'self' data: blob:; worker-src 'self' blob:; frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com; connect-src 'self' data: blob: https://*.supabase.co https://api.gumroad.com https://api.razorpay.com; object-src 'none'; base-uri 'self';" />
 
   <!-- Search rich results: app listing + FAQ. Edit the URLs when you buy a domain. -->
   <script type="application/ld+json">
@@ -1686,6 +1686,10 @@
         <button id="btn-nav-signin" type="button"
           class="px-3 py-1.5 rounded-full border border-sky-500/45 bg-sky-500/15 hover:bg-sky-500/25 text-xs font-bold text-sky-300 transition whitespace-nowrap">
           Sign In
+        </button>
+        <button id="btn-nav-signup" type="button"
+          class="px-3 py-1.5 rounded-full bg-sky-600 hover:bg-sky-500 text-xs font-bold text-white transition whitespace-nowrap">
+          Sign Up
         </button>
         <div id="nav-user-chip" class="hidden items-center gap-1.5">
           <span id="nav-user-email" class="max-w-[140px] truncate px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-[11px] font-semibold text-slate-200"></span>
@@ -5013,6 +5017,23 @@ From: Alex</pre>
             <button id="cw-dev-topup" type="button" class="px-2 py-1 rounded-lg bg-amber-500 text-slate-950 font-bold">+20 Test Credits</button>
             <button id="cw-dev-reset" type="button" class="px-2 py-1 rounded-lg bg-slate-800 border border-slate-600 text-slate-200 font-semibold">Reset Daily (10)</button>
           </div>
+        </div>
+
+        <div id="cw-auth-strip" class="rounded-xl bg-slate-950/75 border border-slate-800 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span class="text-slate-300">Sign in to claim <strong class="text-sky-300">10 daily login credits</strong> &amp; sync your packs.</span>
+          <div class="flex items-center gap-1.5">
+            <button id="cw-btn-signin" type="button" class="px-2.5 py-1 rounded-lg border border-sky-500/45 bg-sky-500/15 hover:bg-sky-500/25 text-[11px] font-bold text-sky-300 transition">Sign In</button>
+            <button id="cw-btn-signup" type="button" class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-[11px] font-bold text-white transition">Sign Up</button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <span class="font-semibold text-slate-400">Payment Region / Method:</span>
+          <select id="cw-currency-select" aria-label="Payment currency and method"
+            class="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-semibold text-slate-200 outline-none">
+            <option value="INR">India &mdash; UPI / Net Banking / Cards (&#8377; INR)</option>
+            <option value="USD">Global &mdash; Credit / Debit Card ($ USD)</option>
+          </select>
         </div>
 
         <!-- 2 Credit Buckets -->
@@ -20366,11 +20387,17 @@ Output:
       'use strict';
       const $ = (id) => document.getElementById(id);
 
-      // Configure these values when connecting your Supabase Auth, Edge Function & Stripe/Razorpay checkout
+      // Configure these values when connecting your Supabase Auth, Edge Function & Razorpay/Global checkout
       window.PENPAPER_BILLING_CONFIG = window.PENPAPER_BILLING_CONFIG || {
         supabaseUrl: '',
         supabaseAnonKey: '',
         spendEndpoint: '',
+        provider: 'razorpay', // 'razorpay' | 'mor' | 'custom'
+        razorpayKeyId: '',
+        upiNetbankingEnabled: true,
+        createOrderEndpoint: '',
+        verifyPaymentEndpoint: '',
+        globalCheckoutUrl: '',
         checkoutBaseUrl: '',
         authToken: '',
         checkoutUrls: {
@@ -20378,6 +20405,12 @@ Output:
           pack100: '',
           pack250: '',
         },
+      };
+
+      const PACK_PRICING = {
+        pack40: { credits: 40, inr: 49, usd: 1.49 },
+        pack100: { credits: 100, inr: 99, usd: 2.99 },
+        pack250: { credits: 250, inr: 199, usd: 5.99 },
       };
 
       const PACK_CREDITS = {
@@ -20539,31 +20572,64 @@ Output:
       syncWalletUi();
         });
       }
+      async function startPackCheckout(pack) {
+        const cfg = window.PENPAPER_BILLING_CONFIG || {};
+        const info = PACK_PRICING[pack] || { credits: PACK_CREDITS[pack] || 0, inr: 0, usd: 0 };
+        const currency = ($('cw-currency-select') && $('cw-currency-select').value) || 'INR';
+        const directUrl = cfg.checkoutUrls && cfg.checkoutUrls[pack];
+        const globalUrl = currency === 'USD' && cfg.globalCheckoutUrl
+          ? `${cfg.globalCheckoutUrl.replace(/\/$/, '')}?pack=${encodeURIComponent(pack)}&currency=USD`
+          : '';
+        const baseUrl = cfg.checkoutBaseUrl ? `${cfg.checkoutBaseUrl.replace(/\/$/, '')}?pack=${encodeURIComponent(pack)}&currency=${encodeURIComponent(currency)}` : '';
+
+        if (currency === 'INR' && cfg.createOrderEndpoint && cfg.razorpayKeyId) {
+          try {
+            const res = await fetch(cfg.createOrderEndpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(cfg.authToken ? { Authorization: `Bearer ${cfg.authToken}` } : {}),
+              },
+              body: JSON.stringify({
+                pack,
+                credits: info.credits,
+                currency: 'INR',
+                amount: info.inr * 100,
+                upiNetbankingEnabled: cfg.upiNetbankingEnabled !== false,
+                userId: activeAuthSession && activeAuthSession.user ? activeAuthSession.user.id : null,
+              }),
+            });
+            const data = await res.json();
+            if (res.ok && data && data.checkoutUrl) {
+              window.open(data.checkoutUrl, '_blank', 'noopener,noreferrer');
+              return;
+            }
+          } catch (_) {}
+        }
+
+        const url = directUrl || globalUrl || baseUrl;
+        if (url) {
+          window.open(url, '_blank', 'noopener,noreferrer');
+          return;
+        }
+
+        const added = info.credits || 0;
+        if (added > 0 && !cfg.spendEndpoint) {
+          wallet.topup = (wallet.topup || 0) + added;
+          saveWallet();
+          syncWalletUi();
+        }
+        const msg = cfg.spendEndpoint
+          ? 'Live payment endpoints are not configured yet (set razorpayKeyId / createOrderEndpoint or globalCheckoutUrl).'
+          : `Preview Mode (${currency}): Added +${added} test credits (configure PENPAPER_BILLING_CONFIG for live UPI/Card payments).`;
+        openCreditsModal(cfg.spendEndpoint ? msg : '');
+        if (window.__RecordStudioAPI && window.__RecordStudioAPI.showToast) {
+          window.__RecordStudioAPI.showToast(msg, 'info');
+        }
+      }
+
       document.querySelectorAll('.cw-pack-btn').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const pack = btn.dataset.cwPack;
-          const cfg = window.PENPAPER_BILLING_CONFIG || {};
-          const directUrl = cfg.checkoutUrls && cfg.checkoutUrls[pack];
-          const baseUrl = cfg.checkoutBaseUrl ? `${cfg.checkoutBaseUrl.replace(/\/$/, '')}?pack=${encodeURIComponent(pack)}` : '';
-          const url = directUrl || baseUrl;
-          if (url) {
-            window.open(url, '_blank', 'noopener,noreferrer');
-          } else {
-            const added = PACK_CREDITS[pack] || 0;
-            if (added > 0 && !cfg.spendEndpoint) {
-              wallet.topup = (wallet.topup || 0) + added;
-              saveWallet();
-              syncWalletUi();
-            }
-            const msg = cfg.spendEndpoint
-              ? 'Coming Soon: Live billing checkout is not configured yet.'
-              : `Preview Mode: Added +${added} test credits (live billing required for real purchases).`;
-            openCreditsModal(cfg.spendEndpoint ? msg : '');
-            if (window.__RecordStudioAPI && window.__RecordStudioAPI.showToast) {
-              window.__RecordStudioAPI.showToast(msg, 'info');
-            }
-          }
-        });
+        btn.addEventListener('click', () => startPackCheckout(btn.dataset.cwPack));
       });
 
       syncWalletUi();
@@ -20623,6 +20689,8 @@ Output:
         if (window.PENPAPER_BILLING_CONFIG) {
           window.PENPAPER_BILLING_CONFIG.authToken = (activeAuthSession && activeAuthSession.access_token) || '';
         }
+        if ($('btn-nav-signup')) $('btn-nav-signup').classList.toggle('hidden', signedIn);
+        if ($('cw-auth-strip')) $('cw-auth-strip').classList.toggle('hidden', signedIn);
         syncWalletUi();
       }
 
@@ -20670,6 +20738,24 @@ Output:
         setAuthStatus('');
       }
 
+      if ($('btn-nav-signup')) {
+        $('btn-nav-signup').addEventListener('click', () => {
+          setAuthMode('signup');
+          openAuthModal();
+        });
+      }
+      if ($('cw-btn-signin')) {
+        $('cw-btn-signin').addEventListener('click', () => {
+          setAuthMode('login');
+          openAuthModal();
+        });
+      }
+      if ($('cw-btn-signup')) {
+        $('cw-btn-signup').addEventListener('click', () => {
+          setAuthMode('signup');
+          openAuthModal();
+        });
+      }
       function openAuthModal() {
         const m = $('auth-modal');
         const cfg = window.PENPAPER_BILLING_CONFIG || {};
